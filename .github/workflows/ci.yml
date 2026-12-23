@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate static site
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check required project files
+        run: |
+          test -f index.html
+          test -f style.css
+          test -f script.js
+
+      - name: Check JavaScript syntax
+        run: node --check script.js
+
+      - name: Check HTML references and anchors
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync, existsSync } from 'node:fs';
+
+          const html = readFileSync('index.html', 'utf8');
+          const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
+          const idSet = new Set(ids);
+          const duplicateIds = ids.filter((id, index) => ids.indexOf(id) !== index);
+          const anchors = [...html.matchAll(/href="#([^"]+)"/g)].map((match) => match[1]);
+          const brokenAnchors = [...new Set(anchors.filter((anchor) => !idSet.has(anchor)))];
+          const scriptSources = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map((match) => match[1]);
+          const stylesheetSources = [...html.matchAll(/<link\b[^>]*\brel="stylesheet"[^>]*\bhref="([^"]+)"/g)].map((match) => match[1]);
+          const missingLocalFiles = [...scriptSources, ...stylesheetSources]
+            .filter((source) => !/^(https?:)?\/\//.test(source) && !existsSync(source));
+
+          if (duplicateIds.length || brokenAnchors.length || missingLocalFiles.length) {
+            console.error({ duplicateIds, brokenAnchors, missingLocalFiles });
+            process.exit(1);
+          }
+
+          console.log(`Validated ${ids.length} unique IDs, ${anchors.length} anchors, and local asset references.`);
+          NODE
